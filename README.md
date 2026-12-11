@@ -27,16 +27,19 @@ Clone the frontend into a sibling folder named "WEB_TECH_CW-frontend". The two f
 
 ## Try both roles
 
-The website uses accounts created by the library operator. Existing accounts can sign in as usual. To create demo accounts, start the server once so it creates the tables. Open another PowerShell in the backend repository and run:
+The website supports two student accounts and one staff account. To create them, start the server once so it creates the tables. Open another PowerShell in the backend repository and run:
 
 ```powershell
-Read-Host 'Choose a student password' -MaskInput | node create-user.js "Demo Student" student@example.com user
-Read-Host 'Choose a staff password' -MaskInput | node create-user.js "Demo Staff" staff@example.com admin
+Read-Host 'Choose the first student password' -MaskInput | node create-user.js student1 user
+Read-Host 'Choose the second student password' -MaskInput | node create-user.js student2 user
+Read-Host 'Choose a staff password' -MaskInput | node create-user.js staff admin
 ```
 
-Use at least eight characters, including uppercase, lowercase, a number, and a special character. Sign in with the email and password you chose for each account.
+Choose a nonblank password for each account. Short passwords and digits-only passwords are accepted. Sign in with the username and password you chose for each account.
 
-Separate browser profiles let you use the two accounts simultaneously. For a booking demo, reserve a future slot and sign in as a second student to try the same slot. For a borrowing demo, reserve a book, confirm pickup with a due date as staff, and record its return.
+If you already used the old email-based version, your existing accounts keep their passwords and sign in with the value in the `username` column. The backend upgrades the old table on startup. Grant the application database user `ALTER` on `library.users` temporarily for that upgrade. Back up the database first if the old table contains more than two student accounts or more than one staff account, and decide which accounts to keep before applying the upgrade.
+
+To use different accounts simultaneously, open the sign-in page in separate tabs and sign in to each account. Each tab keeps its own session. For a booking demo, reserve a future slot and try the same slot with the second student account. For a borrowing demo, reserve a book, confirm pickup with a due date as staff, and record its return.
 
 ## Code and dependencies
 

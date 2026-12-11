@@ -8,13 +8,6 @@ const isValidEmail = (email) => {
     return typeof email === 'string' && emailRegex.test(email);
 };
 
-const isStrongPassword = (password) => {
-    if (typeof password !== 'string') return false;
-
-    const passRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_]).{8,}$/;
-    return passRegex.test(password);
-};
-
 const validateRequired = (fields, requiredKeys) => {
     for (const key of requiredKeys) {
         if (typeof fields[key] !== 'string' ||
@@ -32,17 +25,13 @@ const validateEmail = (email) => {
 };
 
 const validatePassword = (password) => {
-    if (!password) return 'Password is required';
-    if (!isStrongPassword(password)) {
-        return 'Password must have 8+ chars, upper, lower, number, and special char';
-    }
+    if (typeof password !== 'string' || !password.trim()) return 'Password is required';
     return null;
 };
 
 module.exports = {
     sanitizeInput,
     isValidEmail,
-    isStrongPassword,
     validateRequired,
     validateEmail,
     validatePassword

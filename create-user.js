@@ -1,17 +1,15 @@
 const { createInterface } = require('node:readline');
 const bcrypt = require('bcrypt');
 const { db } = require('./db');
-const { validateEmail, validatePassword } = require('./utils/validators');
+const { validatePassword } = require('./utils/validators');
 
 async function createUser() {
-    const [nameArg = '', emailArg = '', role = 'user'] = process.argv.slice(2);
+    const [nameArg = '', role = 'user'] = process.argv.slice(2);
     const name = nameArg.trim();
-    const email = emailArg.trim().toLowerCase();
 
     if (name.length < 2 || name.length > 100) {
-        throw new Error('Enter a name between 2 and 100 characters.');
+        throw new Error('Enter a username between 2 and 100 characters.');
     }
-    if (email.length > 255 || validateEmail(email)) throw new Error('Enter a valid email address.');
     if (!['user', 'admin'].includes(role)) throw new Error('Use user for a student or admin for staff.');
     if (process.stdin.isTTY) throw new Error('Pipe a masked password prompt into this command. See README.md.');
 
@@ -27,12 +25,17 @@ async function createUser() {
     if (Buffer.byteLength(password) > 72) throw new Error('Password is too long.');
 
     const hash = await bcrypt.hash(password, 12);
-    await db.execute('INSERT INTO users (username, email, password, role) VALUES (?, ?, ?, ?)',
-        [name, email, hash, role]);
-    console.log(`Account created for ${email}. Sign in with the password you entered.`);
+    const [accounts] = await db.execute('SELECT account_slot FROM users WHERE role = ?', [role]);
+    const slots = role === 'user' ? [1, 2] : [1];
+    const slot = slots.find(number => !accounts.some(account => account.account_slot === number));
+    if (!slot) throw new Error(role === 'user' ? 'Both student accounts already exist.' : 'The staff account already exists.');
+
+    await db.execute('INSERT INTO users (username, password, role, account_slot) VALUES (?, ?, ?, ?)',
+        [name, hash, role, slot]);
+    console.log(`Account created for ${name}. Sign in with the password you entered.`);
 }
 
 createUser().catch(error => {
-    console.error(error.code === 'ER_DUP_ENTRY' ? 'An account already uses that email.' : error.message);
+    console.error(error.code === 'ER_DUP_ENTRY' ? 'That username is taken or the account slot was just filled.' : error.message);
     process.exitCode = 1;
 }).finally(() => db.end());

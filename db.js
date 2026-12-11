@@ -16,9 +16,12 @@ const tables = [
     `CREATE TABLE IF NOT EXISTS users (
         id INT AUTO_INCREMENT PRIMARY KEY,
         username VARCHAR(100) NOT NULL,
-        email VARCHAR(255) NOT NULL UNIQUE,
         password VARCHAR(255) NOT NULL,
-        role ENUM('admin', 'user') NOT NULL DEFAULT 'user'
+        role ENUM('admin', 'user') NOT NULL DEFAULT 'user',
+        CONSTRAINT one_username UNIQUE (username),
+        account_slot TINYINT NOT NULL DEFAULT 1,
+        CONSTRAINT valid_account_slot CHECK (account_slot = 1 OR (role = 'user' AND account_slot = 2)),
+        CONSTRAINT unique_role_slot UNIQUE (role, account_slot)
     ) ENGINE=InnoDB`,
     `CREATE TABLE IF NOT EXISTS rooms (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -67,13 +70,74 @@ async function initializeDatabase() {
         await db.query(table);
     }
 
-    await db.query('INSERT IGNORE INTO rooms (name, capacity) VALUES (?, ?), (?, ?), (?, ?)',
-        ['Room A', 4, 'Room B', 6, 'Room C', 8]);
-    await db.query('INSERT IGNORE INTO books (title, author) VALUES (?, ?), (?, ?), (?, ?)', [
-        'Eloquent JavaScript', 'Marijn Haverbeke',
-        'Database System Concepts', 'Silberschatz, Korth and Sudarshan',
-        'Computer Networking: A Top-Down Approach', 'Kurose and Ross'
-    ]);
+    // Preserve accounts made with the earlier email-based login.
+    const [legacyEmail] = await db.query(`
+        SELECT 1 FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'
+        AND COLUMN_NAME = 'email' AND IS_NULLABLE = 'NO'
+    `);
+    const [indexes] = await db.query('SHOW INDEX FROM users');
+    if (!indexes.some(index => index.Key_name === 'unique_role_slot')) {
+        const [accounts] = await db.query('SELECT id, role FROM users ORDER BY id');
+        const students = accounts.filter(account => account.role === 'user');
+        if (students.length > 2 || accounts.length - students.length > 1) {
+            throw new Error('Review existing accounts before upgrading. The limit is two students and one staff account.');
+        }
+
+        const [columns] = await db.query("SHOW COLUMNS FROM users LIKE 'account_slot'");
+        if (!columns.length) {
+            await db.query('ALTER TABLE users ADD COLUMN account_slot TINYINT NOT NULL DEFAULT 1');
+        }
+        if (students.length === 2) {
+            await db.execute('UPDATE users SET account_slot = 2 WHERE id = ?', [students[1].id]);
+        }
+
+        const updates = [
+            "ADD CONSTRAINT valid_account_slot CHECK (account_slot = 1 OR (role = 'user' AND account_slot = 2))",
+            'ADD CONSTRAINT unique_role_slot UNIQUE (role, account_slot)'
+        ];
+        if (legacyEmail.length) updates.push('MODIFY email VARCHAR(255) NULL');
+        if (!indexes.some(index => index.Key_name === 'one_username')) {
+            updates.push('ADD CONSTRAINT one_username UNIQUE (username)');
+        }
+        if (indexes.some(index => index.Key_name === 'one_account_per_role')) {
+            updates.push('DROP INDEX one_account_per_role');
+        }
+
+        try {
+            await db.query('ALTER TABLE users ' + updates.join(', '));
+        } catch (error) {
+            if (error.code === 'ER_DUP_ENTRY') {
+                throw new Error('Existing accounts need distinct usernames. Back up and review the users table before restarting.');
+            }
+            throw error;
+        }
+    }
+
+    await db.query('INSERT IGNORE INTO rooms (name, capacity) VALUES (?, ?), (?, ?)',
+        ['Room A', 4, 'Room B', 6]);
+    const catalog = [
+        ['Eloquent JavaScript', 'Finance World', 'Mia Lee'],
+        ['Database System Concepts', 'Ethics of Cybersecurity', 'Alex Kim'],
+        ['Computer Networking: A Top-Down Approach', 'Psychology World', 'Sam Cole']
+    ];
+    const connection = await db.getConnection();
+    try {
+        await connection.beginTransaction();
+        for (const [oldTitle, title, author] of catalog) {
+            // Keep the book ID so current reservations and loans still point to the copy.
+            await connection.execute('UPDATE books SET title = ?, author = ? WHERE title = ?',
+                [title, author, oldTitle]);
+            await connection.execute('INSERT IGNORE INTO books (title, author) VALUES (?, ?)',
+                [title, author]);
+        }
+        await connection.commit();
+    } catch (error) {
+        await connection.rollback();
+        throw error;
+    } finally {
+        connection.release();
+    }
 }
 
 module.exports = { db, initializeDatabase };

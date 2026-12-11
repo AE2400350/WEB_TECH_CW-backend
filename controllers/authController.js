@@ -1,6 +1,7 @@
 const bcrypt = require('bcrypt');
 const { db } = require('../db');
 const signToken = require('../utils/signToken');
+const sessionCookieName = require('../utils/sessionCookieName');
 
 const cookieOptions = {
     httpOnly: true,
@@ -9,27 +10,31 @@ const cookieOptions = {
     path: '/'
 };
 
-function signIn(res, user) {
-    res.cookie('jwt', signToken(user.id, user.role), { ...cookieOptions, maxAge: 3600000 });
+function signIn(res, user, cookieName) {
+    res.cookie(cookieName, signToken(user.id, user.role), { ...cookieOptions, maxAge: 3600000 });
     return res.json({ user });
 }
 
 async function loginUser(req, res) {
-    const { email, password } = req.body || {};
-    if (typeof email !== 'string' || typeof password !== 'string' || Buffer.byteLength(password) > 72) {
-        return res.status(400).json({ message: 'Enter your email and password.' });
+    const cookieName = sessionCookieName(req);
+    if (!cookieName) return res.status(400).json({ message: 'Refresh the sign-in page and try again.' });
+
+    const { username, password } = req.body || {};
+    if (typeof username !== 'string' || !username.trim() || username.trim().length > 100 || typeof password !== 'string' || Buffer.byteLength(password) > 72) {
+        return res.status(400).json({ message: 'Enter your username and password.' });
     }
     const [[user]] = await db.execute(
-        'SELECT id, username, password, role FROM users WHERE email = ?', [email.trim().toLowerCase()]
+        'SELECT id, username, password, role FROM users WHERE username = ?', [username.trim()]
     );
     if (!user || !(await bcrypt.compare(password, user.password))) {
-        return res.status(401).json({ message: 'Invalid email or password.' });
+        return res.status(401).json({ message: 'Invalid username or password.' });
     }
-    return signIn(res, { id: user.id, username: user.username, role: user.role });
+    return signIn(res, { id: user.id, username: user.username, role: user.role }, cookieName);
 }
 
 function logoutUser(req, res) {
-    res.clearCookie('jwt', cookieOptions);
+    const cookieName = sessionCookieName(req);
+    if (cookieName) res.clearCookie(cookieName, cookieOptions);
     return res.json({ message: 'Signed out.' });
 }
 

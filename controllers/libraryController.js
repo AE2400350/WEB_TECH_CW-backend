@@ -38,7 +38,7 @@ async function getRooms(req, res) {
     const { date } = req.query;
     if (!isDate(date)) return res.status(400).json({ message: 'Choose a valid date.' });
 
-    const [rooms] = await db.execute('SELECT id, name, capacity FROM rooms ORDER BY id');
+    const [rooms] = await db.execute('SELECT id, name, capacity FROM rooms WHERE name <> ? ORDER BY id', ['Room C']);
     const [bookings] = await db.execute(
         "SELECT room_id, slot_hour, status FROM bookings WHERE booking_date = ? AND status <> 'cancelled'",
         [date]
@@ -92,7 +92,7 @@ async function addBooking(req, res) {
         return res.status(400).json({ message: 'Choose a room, date, time, and valid group size.' });
     }
 
-    const [[room]] = await db.execute('SELECT capacity FROM rooms WHERE id = ?', [roomId]);
+    const [[room]] = await db.execute('SELECT capacity FROM rooms WHERE id = ? AND name <> ?', [roomId, 'Room C']);
     if (!room) return res.status(404).json({ message: 'Room not found.' });
     if (groupSize > room.capacity) return res.status(400).json({ message: 'Your group is too large for this room.' });
 
