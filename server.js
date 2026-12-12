@@ -1,5 +1,3 @@
-require('dotenv').config();
-
 const { app } = require('./index');
 const { db, initializeDatabase } = require('./db');
 
@@ -12,11 +10,11 @@ async function startServer() {
     await initializeDatabase();
     const host = process.env.HOST || '127.0.0.1';
     const port = Number(process.env.PORT || 5000);
-    app.listen(port, host, () => console.log(`Library running at http://${host}:${port}`));
+    app.listen(port, host);
 }
 
 startServer().catch(async (error) => {
-    console.error('Startup failed:', error.message);
+    process.stderr.write(`Startup failed: ${error.message}\n`);
     process.exitCode = 1;
     await db.end();
 });

@@ -16,6 +16,7 @@ function signIn(res, user, cookieName) {
 }
 
 async function loginUser(req, res) {
+    res.set('Cache-Control', 'no-store');
     const cookieName = sessionCookieName(req);
     if (!cookieName) return res.status(400).json({ message: 'Refresh the sign-in page and try again.' });
 
@@ -23,16 +24,21 @@ async function loginUser(req, res) {
     if (typeof username !== 'string' || !username.trim() || username.trim().length > 100 || typeof password !== 'string' || Buffer.byteLength(password) > 72) {
         return res.status(400).json({ message: 'Enter your username and password.' });
     }
-    const [[user]] = await db.execute(
-        'SELECT id, username, password, role FROM users WHERE username = ?', [username.trim()]
-    );
-    if (!user || !(await bcrypt.compare(password, user.password))) {
-        return res.status(401).json({ message: 'Invalid username or password.' });
+    try {
+        const [[user]] = await db.execute(
+            'SELECT id, username, password, role FROM users WHERE username = ?', [username.trim()]
+        );
+        if (!user || !(await bcrypt.compare(password, user.password))) {
+            return res.status(401).json({ message: 'Invalid username or password.' });
+        }
+        return signIn(res, { id: user.id, username: user.username, role: user.role }, cookieName);
+    } catch {
+        return res.status(500).json({ message: 'Unable to sign in. Try again.' });
     }
-    return signIn(res, { id: user.id, username: user.username, role: user.role }, cookieName);
 }
 
 function logoutUser(req, res) {
+    res.set('Cache-Control', 'no-store');
     const cookieName = sessionCookieName(req);
     if (cookieName) res.clearCookie(cookieName, cookieOptions);
     return res.json({ message: 'Signed out.' });

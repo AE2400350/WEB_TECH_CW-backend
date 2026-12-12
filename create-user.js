@@ -32,10 +32,11 @@ async function createUser() {
 
     await db.execute('INSERT INTO users (username, password, role, account_slot) VALUES (?, ?, ?, ?)',
         [name, hash, role, slot]);
-    console.log(`Account created for ${name}. Sign in with the password you entered.`);
+    process.stdout.write(`Account created for ${name}. Sign in with the password you entered.\n`);
 }
 
 createUser().catch(error => {
-    console.error(error.code === 'ER_DUP_ENTRY' ? 'That username is taken or the account slot was just filled.' : error.message);
+    const message = error.code === 'ER_DUP_ENTRY' ? 'That username is taken or the account slot was just filled.' : error.message;
+    process.stderr.write(message + '\n');
     process.exitCode = 1;
 }).finally(() => db.end());

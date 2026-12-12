@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const sessionCookieName = require('../utils/sessionCookieName');
 
 function verifyToken(req, res, next) {
+    res.set('Cache-Control', 'no-store');
     const cookieName = sessionCookieName(req);
     const token = cookieName && req.cookies[cookieName];
     if (!token) return res.status(401).json({ message: 'Please sign in first.' });

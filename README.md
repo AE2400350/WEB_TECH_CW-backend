@@ -9,9 +9,9 @@ Clone the frontend into a sibling folder named "WEB_TECH_CW-frontend". The two f
 1. Start your MySQL Server (8.4 recommended). In MySQL Workbench, connect as a database administrator and run the following once. Choose your own password.
 
    ```sql
-   CREATE DATABASE IF NOT EXISTS library;
+   CREATE DATABASE IF NOT EXISTS `library`;
    CREATE USER 'library_app'@'localhost' IDENTIFIED BY 'choose-your-own-password';
-   GRANT SELECT, INSERT, UPDATE, CREATE, REFERENCES ON library.* TO 'library_app'@'localhost';
+   GRANT SELECT, INSERT, UPDATE, CREATE, REFERENCES ON `library`.* TO 'library_app'@'localhost';
    ```
 
 2. From the backend repository, open PowerShell and run:
@@ -19,11 +19,21 @@ Clone the frontend into a sibling folder named "WEB_TECH_CW-frontend". The two f
    ```powershell
    npm.cmd ci
    Copy-Item .env.example .env
-   node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
    ```
 
-3. Open `.env`. Set `DB_PASSWORD` to the password you chose and paste the generated secret as `JWT_SECRET`. Match `DB_HOST` and `DB_PORT` to MySQL. Keep the file local so GitHub never receives your password or secret.
+3. Open `.env`. Set `DB_PASSWORD` to the password you chose and set `JWT_SECRET` to a private random value of at least 32 characters. Match `DB_HOST` and `DB_PORT` to MySQL. Keep the file local so GitHub never receives your password or secret.
 4. From the backend repository, run `npm.cmd start`. Open [the library website](http://127.0.0.1:5000). The server creates the tables and sample rooms and books on startup. It also serves the frontend, so a second web server is unnecessary.
+
+### Upgrade an existing local database
+
+On the first start with an earlier database, the app converts the booking and loan keys to regular columns and preserves their values. If your app account only has the original setup grants, run these statements once in Workbench as the administrator before starting the updated backend.
+
+```sql
+GRANT ALTER ON `library`.`bookings` TO 'library_app'@'localhost';
+GRANT ALTER ON `library`.`loans` TO 'library_app'@'localhost';
+```
+
+After the first successful start you can run the same two statements with `REVOKE ALTER ... FROM` to remove those privileges. The server starts quietly. Open the website to verify it is running.
 
 ## Try both roles
 

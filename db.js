@@ -1,5 +1,5 @@
 const mysql = require('mysql2/promise');
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 
 const db = mysql.createPool({
     host: process.env.DB_HOST || '127.0.0.1',
@@ -11,7 +11,7 @@ const db = mysql.createPool({
 });
 
 // Fixed slots are identified by room, date, and starting hour.
-// The generated columns are NULL when the corresponding restriction no longer applies.
+// Controllers clear the unique keys when a booking or loan releases a resource.
 const tables = [
     `CREATE TABLE IF NOT EXISTS users (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -37,10 +37,8 @@ const tables = [
         group_size INT NOT NULL CHECK (group_size > 0),
         check_in_deadline INT NOT NULL,
         status ENUM('confirmed', 'checked_in', 'cancelled', 'no_show') NOT NULL DEFAULT 'confirmed',
-        occupied_hour INT GENERATED ALWAYS AS
-            (CASE WHEN status IN ('confirmed', 'checked_in') THEN slot_hour END) STORED,
-        counted_day DATE GENERATED ALWAYS AS
-            (CASE WHEN status <> 'cancelled' THEN booking_date END) STORED,
+        occupied_hour INT NULL,
+        counted_day DATE NULL,
         CONSTRAINT one_room_per_slot UNIQUE (room_id, booking_date, occupied_hour),
         CONSTRAINT one_booking_per_student_per_day UNIQUE (user_id, counted_day),
         FOREIGN KEY (user_id) REFERENCES users(id),
@@ -57,8 +55,7 @@ const tables = [
         book_id INT NOT NULL,
         due_date DATE,
         status ENUM('reserved', 'picked_up', 'returned') NOT NULL DEFAULT 'reserved',
-        held_book INT GENERATED ALWAYS AS
-            (CASE WHEN status IN ('reserved', 'picked_up') THEN book_id END) STORED,
+        held_book INT NULL,
         CONSTRAINT one_active_loan UNIQUE (held_book),
         FOREIGN KEY (user_id) REFERENCES users(id),
         FOREIGN KEY (book_id) REFERENCES books(id)
@@ -78,8 +75,8 @@ async function initializeDatabase() {
     `);
     const [indexes] = await db.query('SHOW INDEX FROM users');
     if (!indexes.some(index => index.Key_name === 'unique_role_slot')) {
-        const [accounts] = await db.query('SELECT id, role FROM users ORDER BY id');
-        const students = accounts.filter(account => account.role === 'user');
+        const [accounts] = await db.query('SELECT id, role FROM users');
+        const students = accounts.filter(account => account.role === 'user').sort((a, b) => a.id - b.id);
         if (students.length > 2 || accounts.length - students.length > 1) {
             throw new Error('Review existing accounts before upgrading. The limit is two students and one staff account.');
         }
@@ -112,6 +109,18 @@ async function initializeDatabase() {
             }
             throw error;
         }
+    }
+
+    // MySQL preserves the stored values when changing stored generated columns to plain columns.
+    const [bookingColumns] = await db.query('SHOW COLUMNS FROM bookings');
+    if (bookingColumns.some(column => ['occupied_hour', 'counted_day'].includes(column.Field) &&
+        column.Extra.includes('GENERATED'))) {
+        await db.query('ALTER TABLE bookings MODIFY occupied_hour INT NULL, MODIFY counted_day DATE NULL');
+    }
+
+    const [loanColumns] = await db.query('SHOW COLUMNS FROM loans');
+    if (loanColumns.some(column => column.Field === 'held_book' && column.Extra.includes('GENERATED'))) {
+        await db.query('ALTER TABLE loans MODIFY held_book INT NULL');
     }
 
     await db.query('INSERT IGNORE INTO rooms (name, capacity) VALUES (?, ?), (?, ?)',

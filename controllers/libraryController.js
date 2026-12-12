@@ -38,7 +38,7 @@ async function getRooms(req, res) {
     const { date } = req.query;
     if (!isDate(date)) return res.status(400).json({ message: 'Choose a valid date.' });
 
-    const [rooms] = await db.execute('SELECT id, name, capacity FROM rooms WHERE name <> ? ORDER BY id', ['Room C']);
+    const [rooms] = await db.execute('SELECT id, name, capacity FROM rooms WHERE name <> ?', ['Room C']);
     const [bookings] = await db.execute(
         "SELECT room_id, slot_hour, status FROM bookings WHERE booking_date = ? AND status <> 'cancelled'",
         [date]
@@ -55,7 +55,7 @@ async function getRooms(req, res) {
             }
         }
     }
-    res.json(rooms);
+    res.json(rooms.sort((a, b) => a.id - b.id));
 }
 
 async function getBookings(req, res) {
@@ -65,8 +65,7 @@ async function getBookings(req, res) {
     const staff = req.user.role === 'admin';
     const now = libraryTime();
     const [rows] = await db.execute(
-        sql + ' WHERE ' + (staff ? 'b.booking_date = ?' : 'b.user_id = ?') +
-        ' ORDER BY b.booking_date DESC, b.slot_hour, b.id DESC',
+        sql + ' WHERE ' + (staff ? 'b.booking_date = ?' : 'b.user_id = ?'),
         [staff ? req.query.date || now.date : req.user.id]
     );
 
@@ -82,7 +81,7 @@ async function getBookings(req, res) {
             (booking.booking_date < now.date || (today && now.minutes >= booking.check_in_deadline));
     }
 
-    res.json(rows);
+    res.json(rows.sort((a, b) => b.booking_date.localeCompare(a.booking_date) || a.slot_hour - b.slot_hour || b.id - a.id));
 }
 
 async function addBooking(req, res) {
@@ -107,51 +106,74 @@ async function addBooking(req, res) {
 
     const checkInDeadline = Math.max(hour * 60, date === now.date ? now.minutes : 0) + 15;
     const [result] = await db.execute(
-        'INSERT INTO bookings (user_id, room_id, booking_date, slot_hour, group_size, check_in_deadline) VALUES (?, ?, ?, ?, ?, ?)',
-        [req.user.id, roomId, date, hour, groupSize, Math.min((hour + 1) * 60, checkInDeadline)]
+        'INSERT INTO bookings (user_id, room_id, booking_date, slot_hour, group_size, check_in_deadline, occupied_hour, counted_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [req.user.id, roomId, date, hour, groupSize, Math.min((hour + 1) * 60, checkInDeadline), hour, date]
     );
     res.status(201).json({ id: result.insertId, message: 'Room booked.' });
 }
 
 async function cancelBooking(req, res) {
-    const { date, minutes } = libraryTime();
-    const [result] = await db.execute(
-        `UPDATE bookings SET status = 'cancelled'
-        WHERE id = ? AND user_id = ? AND status = 'confirmed'
-        AND (booking_date > ? OR (booking_date = ? AND slot_hour * 60 > ?))`,
-        [req.params.id, req.user.id, date, date, minutes]
+    const [[booking]] = await db.execute(
+        "SELECT booking_date, slot_hour FROM bookings WHERE id = ? AND user_id = ? AND status = 'confirmed'",
+        [req.params.id, req.user.id]
     );
-    if (!result.affectedRows) return res.status(409).json({ message: 'This booking cannot be cancelled.' });
+    const message = 'This booking cannot be cancelled.';
+    if (!booking || !slotIsOpen(booking.booking_date, booking.slot_hour, false, libraryTime())) {
+        return res.status(409).json({ message });
+    }
+
+    const [result] = await db.execute(
+        "UPDATE bookings SET status = 'cancelled', occupied_hour = NULL, counted_day = NULL WHERE id = ? AND user_id = ? AND status = 'confirmed'",
+        [req.params.id, req.user.id]
+    );
+    if (!result.affectedRows) return res.status(409).json({ message });
     res.json({ message: 'Booking cancelled.' });
 }
 
 async function checkIn(req, res) {
-    const { date, minutes } = libraryTime();
-    const [result] = await db.execute(
-        `UPDATE bookings SET status = 'checked_in' WHERE id = ? AND status = 'confirmed' AND booking_date = ?
-        AND ? >= slot_hour * 60 AND ? < check_in_deadline`,
-        [req.params.id, date, minutes, minutes]
+    const [[booking]] = await db.execute(
+        "SELECT booking_date, slot_hour, check_in_deadline FROM bookings WHERE id = ? AND status = 'confirmed'",
+        [req.params.id]
     );
-    if (!result.affectedRows) return res.status(409).json({ message: 'This booking is outside its check-in window.' });
+    const { date, minutes } = libraryTime();
+    const message = 'This booking is outside its check-in window.';
+    if (!booking || booking.booking_date !== date || minutes < booking.slot_hour * 60 ||
+        minutes >= booking.check_in_deadline) {
+        return res.status(409).json({ message });
+    }
+
+    const [result] = await db.execute(
+        "UPDATE bookings SET status = 'checked_in' WHERE id = ? AND status = 'confirmed'", [req.params.id]
+    );
+    if (!result.affectedRows) return res.status(409).json({ message });
     res.json({ message: 'Student checked in.' });
 }
 
 async function markNoShow(req, res) {
-    const { date, minutes } = libraryTime();
-    const [result] = await db.execute(
-        `UPDATE bookings SET status = 'no_show' WHERE id = ? AND status = 'confirmed'
-        AND (booking_date < ? OR (booking_date = ? AND ? >= check_in_deadline))`,
-        [req.params.id, date, date, minutes]
+    const [[booking]] = await db.execute(
+        "SELECT booking_date, check_in_deadline FROM bookings WHERE id = ? AND status = 'confirmed'",
+        [req.params.id]
     );
-    if (!result.affectedRows) return res.status(409).json({ message: 'The check-in window has not ended or the booking has changed.' });
+    const { date, minutes } = libraryTime();
+    const message = 'The check-in window has not ended or the booking has changed.';
+    if (!booking || booking.booking_date > date ||
+        (booking.booking_date === date && minutes < booking.check_in_deadline)) {
+        return res.status(409).json({ message });
+    }
+
+    const [result] = await db.execute(
+        "UPDATE bookings SET status = 'no_show', occupied_hour = NULL WHERE id = ? AND status = 'confirmed'", [req.params.id]
+    );
+    if (!result.affectedRows) return res.status(409).json({ message });
     res.json({ message: 'Booking marked as a no-show.' });
 }
 
 async function getBooks(req, res) {
     const [rows] = await db.execute(
-        'SELECT b.id, b.title, b.author, l.id IS NULL AS available FROM books b LEFT JOIN loans l ON l.held_book = b.id ORDER BY b.title'
+        'SELECT b.id, b.title, b.author, l.id AS loan_id FROM books b LEFT JOIN loans l ON l.held_book = b.id'
     );
-    res.json(rows);
+    res.json(rows.map(({ loan_id, ...book }) => ({ ...book, available: loan_id === null }))
+        .sort((a, b) => a.title.localeCompare(b.title)));
 }
 
 async function getLoans(req, res) {
@@ -159,17 +181,17 @@ async function getLoans(req, res) {
         FROM loans l JOIN books b ON b.id = l.book_id JOIN users u ON u.id = l.user_id`;
     const staff = req.user.role === 'admin';
     const [rows] = await db.execute(
-        sql + (staff ? '' : ' WHERE l.user_id = ?') + ' ORDER BY l.id DESC',
+        sql + (staff ? '' : ' WHERE l.user_id = ?'),
         staff ? [] : [req.user.id]
     );
-    res.json(rows);
+    res.json(rows.sort((a, b) => b.id - a.id));
 }
 
 async function reserveBook(req, res) {
     const { bookId } = req.body || {};
     if (!Number.isInteger(bookId) || bookId < 1) return res.status(400).json({ message: 'Choose a book.' });
     const [result] = await db.execute(
-        'INSERT INTO loans (user_id, book_id) SELECT ?, id FROM books WHERE id = ?', [req.user.id, bookId]
+        'INSERT INTO loans (user_id, book_id, held_book) SELECT ?, id, id FROM books WHERE id = ?', [req.user.id, bookId]
     );
     if (!result.affectedRows) return res.status(404).json({ message: 'Book not found.' });
     res.status(201).json({ id: result.insertId, message: 'Book reserved. Pick it up at the library desk.' });
@@ -190,13 +212,36 @@ async function pickUpBook(req, res) {
 
 async function returnBook(req, res) {
     const [result] = await db.execute(
-        "UPDATE loans SET status = 'returned' WHERE id = ? AND status = 'picked_up'", [req.params.id]
+        "UPDATE loans SET status = 'returned', held_book = NULL WHERE id = ? AND status = 'picked_up'", [req.params.id]
     );
     if (!result.affectedRows) return res.status(409).json({ message: 'Only picked-up books can be returned.' });
     res.json({ message: 'Book returned.' });
 }
 
+function libraryAction(action, conflictMessage) {
+    return async function (req, res) {
+        try {
+            await action(req, res);
+        } catch (error) {
+            if (error.code === 'ER_DUP_ENTRY' && conflictMessage) {
+                return res.status(409).json({ message: conflictMessage });
+            }
+            return res.status(500).json({ message: 'Something went wrong. Please try again.' });
+        }
+    };
+}
+
 module.exports = {
-    getUser, getRooms, getBookings, addBooking, cancelBooking, checkIn, markNoShow,
-    getBooks, getLoans, reserveBook, pickUpBook, returnBook
+    getUser: libraryAction(getUser),
+    getRooms: libraryAction(getRooms),
+    getBookings: libraryAction(getBookings),
+    addBooking: libraryAction(addBooking, 'That slot is taken.'),
+    cancelBooking: libraryAction(cancelBooking),
+    checkIn: libraryAction(checkIn),
+    markNoShow: libraryAction(markNoShow),
+    getBooks: libraryAction(getBooks),
+    getLoans: libraryAction(getLoans),
+    reserveBook: libraryAction(reserveBook, 'This book is already reserved or on loan.'),
+    pickUpBook: libraryAction(pickUpBook),
+    returnBook: libraryAction(returnBook)
 };
